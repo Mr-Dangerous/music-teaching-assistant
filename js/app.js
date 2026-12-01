@@ -675,6 +675,7 @@ class TeachingAssistantApp {
       'treble_clef_note_quiz.html',
       'bass_clef_note_quiz.html',
       'written_assessment_scorer.html',
+      'rhythm_counting_practice.html',
     ];
 
     const tasks = knownModules.map(moduleFile => {

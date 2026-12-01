@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rhythm Counting Practice</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Segoe UI', Arial, sans-serif;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    padding: 10px;
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Sizes use vmin so everything grows with the screen (1080p and 4K alike) */
+  .app {
+    background: rgba(255,255,255,0.97);
+    border-radius: 16px;
+    padding: 1.5vmin;
+    display: flex;
+    gap: 1.5vmin;
+    height: 100%;
+  }
+
+  /* Controls live on the left for easy reach at the smartboard */
+  .controls {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2vmin;
+    flex-shrink: 0;
+  }
+  .btn {
+    border: none;
+    border-radius: 2.5vmin;
+    padding: 2.2vmin 2.4vmin;
+    font-size: clamp(14px, 2.6vmin, 56px);
+    font-weight: bold;
+    font-family: inherit;
+    cursor: pointer;
+    color: #fff;
+    white-space: nowrap;
+    text-align: left;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn.active { filter: brightness(0.82); box-shadow: inset 0 2px 6px rgba(0,0,0,0.35); }
+  .btn-new    { background: linear-gradient(135deg,#f7971e,#ffd200); color: #333; }
+  .btn-check  { background: linear-gradient(135deg,#11998e,#38ef7d); color: #063b2c; }
+  .btn-answer { background: linear-gradient(135deg,#4e54c8,#8f94fb); }
+  .btn-clear  { background: linear-gradient(135deg,#ff5f6d,#ffc371); color: #333; }
+
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1.2vmin;
+  }
+
+  .header { flex-shrink: 0; }
+  .title { font-size: clamp(18px, 3.6vmin, 76px); font-weight: bold; color: #2c3e50; line-height: 1.2; }
+  .directions { font-size: clamp(13px, 2.4vmin, 52px); color: #555; font-weight: 600; }
+
+  .board {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: #f5f6ff;
+    border: 2px dashed #c5cae9;
+    border-radius: 12px;
+  }
+  #staff { position: absolute; inset: 0; display: block; }
+
+  .slot {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff;
+    border: 3px dashed #9fa8da;
+    border-radius: 18%;
+  }
+  .slot.over { background: #e8eaf6; border-color: #3949ab; border-style: solid; }
+  .slot.missing { border-color: #f57c00; background: #fff3e0; animation: pulse 0.8s ease-in-out 3; }
+  @keyframes pulse { 50% { transform: scale(1.08); } }
+
+  .tile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #667eea, #764ba2);
+    color: #fff;
+    border-radius: 18%;
+    font-weight: 800;
+    line-height: 1;
+    cursor: grab;
+    touch-action: none;
+    box-shadow: 0 3px 8px rgba(102,126,234,0.4);
+  }
+  .slot .tile { width: 100%; height: 100%; }
+  .tile.correct  { background: linear-gradient(135deg,#1e9e55,#2ecc71); }
+  .tile.wrong    { background: linear-gradient(135deg,#c0392b,#e74c3c); }
+  .tile.revealed { background: linear-gradient(135deg,#0277bd,#29b6f6); }
+  .tile.lifted   { opacity: 0.25; }
+
+  .bank-row {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 3vmin;
+    min-height: 15vmin;
+  }
+  .bank { display: flex; gap: 2vmin; flex-shrink: 0; }
+  .bank .tile { width: 13vmin; height: 13vmin; font-size: 8vmin; }
+  .bank .tile.selected { outline: 0.8vmin solid #ff9800; outline-offset: 0.3vmin; }
+
+  .feedback { font-size: clamp(16px, 3.8vmin, 80px); font-weight: 800; min-width: 0; }
+
+  .tile.ghost {
+    position: fixed;
+    pointer-events: none;
+    z-index: 1000;
+    transform: translate(-50%, -50%) scale(1.1);
+    opacity: 0.92;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="controls">
+    <button class="btn btn-new" id="new-btn">&#128260; New Rhythm</button>
+    <button class="btn btn-check" id="check-btn">&#9989; Check</button>
+    <button class="btn btn-answer" id="answer-btn">&#128064; Show Answer</button>
+    <button class="btn btn-clear" id="clear-btn">&#129529; Clear</button>
+  </div>
+
+  <div class="main">
+    <div class="header">
+      <div class="title">Count the Rhythm</div>
+      <div class="directions">Drag a number to each beat. Use <b>+</b> for the second note of an eighth note pair.</div>
+    </div>
+
+    <div class="board" id="board">
+      <svg id="staff" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div id="slots"></div>
+    </div>
+
+    <div class="bank-row">
+      <div class="bank" id="bank"></div>
+      <div class="feedback" id="feedback"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ── Rhythm vocabulary ────────────────────────────────────────────────────
+  // Time is measured in eighth-note slots: a 4/4 measure has 8 (1 + 2 + 3 + 4 +).
+  // To add a new rhythm later, add it here and teach drawStaff() to draw it.
+  const SLOTS = 8;
+  const VALUES = {
+    quarter: { length: 2, onsets: [0],    weight: 3 },
+    eighths: { length: 2, onsets: [0, 1], weight: 3 },
+    half:    { length: 4, onsets: [0],    weight: 2, startsOn: [0, 4] },  // beat 1 or 3 only
+    rest:    { length: 2, onsets: [],     weight: 2 }
+  };
+  const MAX_RESTS = 2;
+  const MARKERS = ['1', '2', '3', '4', '+'];
+  const INK = '#1d1d35';
+
+  // ── State ────────────────────────────────────────────────────────────────
+  let rhythm = [];                         // [{ type, start }]
+  let placed = Array(SLOTS).fill('');      // what the student put in each slot
+  let marks = null;                        // per-slot 'correct' | 'wrong' | 'missing' after Check
+  let revealed = false;
+  let answerWasShown = false;
+  let tries = 0;
+  let solved = false;
+  let lastResponse = null;
+  let selectedMarker = null;               // tap-a-tile, then tap-a-box
+  let geo = null;                          // board geometry from the last draw
+  const drags = new Map();                 // pointerId -> drag info
+
+  const $ = (id) => document.getElementById(id);
+
+  // ── Rhythm generation ────────────────────────────────────────────────────
+  function randomMeasure() {
+    const out = [];
+    let t = 0, rests = 0;
+    while (t < SLOTS) {
+      const options = Object.entries(VALUES).filter(([type, v]) =>
+        t + v.length <= SLOTS &&
+        (!v.startsOn || v.startsOn.includes(t)) &&
+        (type !== 'rest' || rests < MAX_RESTS));
+      let r = Math.random() * options.reduce((sum, [, v]) => sum + v.weight, 0);
+      const [type, v] = options.find(([, o]) => (r -= o.weight) < 0) || options[options.length - 1];
+      out.push({ type, start: t });
+      if (type === 'rest') rests++;
+      t += v.length;
+    }
+    return out;
+  }
+
+  const rhythmKey = (m) => m.map(e => e.type).join(' ');
+
+  /** Every beat gets its number (even held or resting beats); "+" only where a second eighth note sounds. */
+  function answerKey() {
+    const key = Array(SLOTS).fill('');
+    for (let i = 0; i < SLOTS; i += 2) key[i] = String(i / 2 + 1);
+    for (const e of rhythm) {
+      for (const o of VALUES[e.type].onsets) {
+        if ((e.start + o) % 2 === 1) key[e.start + o] = '+';
+      }
+    }
+    return key;
+  }
+
+  function newRhythm() {
+    const previous = rhythmKey(rhythm);
+    do { rhythm = randomMeasure(); } while (rhythmKey(rhythm) === previous);
+    tries = 0;
+    answerWasShown = false;
+    solved = false;
+    lastResponse = null;
+    clearAnswers();
+    drawStaff();
+  }
+
+  function clearAnswers() {
+    cancelDrags();
+    placed = Array(SLOTS).fill('');
+    selectedMarker = null;
+    resetMarks();
+    render();
+  }
+
+  function resetMarks() {
+    marks = null;
+    revealed = false;
+    $('answer-btn').classList.remove('active');
+    setFeedback('');
+  }
+
+  // ── Drawing ──────────────────────────────────────────────────────────────
+  const fmt = (n) => Math.round(n * 100) / 100;
+
+  /** Rotated ellipse as a path, so a hollow notehead is just two of these */
+  function ellipsePath(x, y, rx, ry, deg) {
+    const r = deg * Math.PI / 180;
+    const dx = rx * Math.cos(r), dy = rx * Math.sin(r);
+    return `M ${fmt(x - dx)} ${fmt(y - dy)} A ${fmt(rx)} ${fmt(ry)} ${deg} 1 0 ${fmt(x + dx)} ${fmt(y + dy)} ` +
+      `A ${fmt(rx)} ${fmt(ry)} ${deg} 1 0 ${fmt(x - dx)} ${fmt(y - dy)} Z`;
+  }
+
+  function drawStaff() {
+    const board = $('board');
+    const w = board.clientWidth, h = board.clientHeight;
+    if (w < 50 || h < 50) return;
+
+    // The staff takes the top of the board, the answer boxes sit under it
+    const slotArea = h * 0.34;
+    const staffArea = h - slotArea;
+    const S = Math.min(w / 28, staffArea / 6.8);        // one "staff space", the drawing unit
+    const x0 = 4.2 * S, x1 = w - 1.2 * S;
+    const slotW = (x1 - x0) / SLOTS;
+    const slotSize = Math.min(slotW * 0.86, slotArea * 0.82);
+    const blockTop = Math.max(0, (h - 6.4 * S - slotSize - 0.8 * S) / 2);
+    const y = blockTop + 4.4 * S;                       // the staff line
+    const slotTop = y + 2.4 * S;
+    geo = { w, h, x0, x1, slotW, slotSize, slotTop };
+
+    const cx = (slot) => x0 + (slot + 0.5) * slotW;     // note and answer box share this center
+    const parts = [];
+    const line = (xa, ya, xb, yb, width) =>
+      parts.push(`<line x1="${fmt(xa)}" y1="${fmt(ya)}" x2="${fmt(xb)}" y2="${fmt(yb)}" stroke="${INK}" stroke-width="${fmt(width)}"/>`);
+
+    // Staff line, time signature, barline
+    line(0.8 * S, y, x1, y, 0.12 * S);
+    parts.push(`<g font-family="Georgia, 'Times New Roman', serif" font-weight="bold" font-size="${fmt(2.6 * S)}" text-anchor="middle" fill="${INK}">` +
+      `<text x="${fmt(2.4 * S)}" y="${fmt(y - 0.15 * S)}">4</text><text x="${fmt(2.4 * S)}" y="${fmt(y + 1.85 * S)}">4</text></g>`);
+    line(x1, y - 1.8 * S, x1, y + 1.8 * S, 0.18 * S);
+
+    const rx = 0.66 * S, ry = 0.46 * S;
+    const stemTop = y - 3.5 * S;
+    const note = (slot, hollow) => {
+      const x = cx(slot);
+      const d = ellipsePath(x, y, rx, ry, -20) + (hollow ? ' ' + ellipsePath(x, y, 0.5 * S, 0.2 * S, -32) : '');
+      parts.push(`<path d="${d}" fill="${INK}" fill-rule="evenodd"/>`);
+      const sx = x + rx - 0.07 * S;
+      line(sx, y - 0.1 * S, sx, stemTop, 0.15 * S);
+      return sx;
+    };
+
+    for (const e of rhythm) {
+      if (e.type === 'quarter') note(e.start, false);
+      else if (e.type === 'half') note(e.start, true);
+      else if (e.type === 'eighths') {
+        const a = note(e.start, false);
+        const b = note(e.start + 1, false);
+        parts.push(`<rect x="${fmt(a - 0.07 * S)}" y="${fmt(stemTop)}" width="${fmt(b - a + 0.14 * S)}" height="${fmt(0.55 * S)}" fill="${INK}"/>`);
+      } else {
+        const x = cx(e.start);
+        const s = (v) => fmt(v * S);
+        parts.push(`<path d="M ${fmt(x - 0.3 * S)} ${fmt(y - 1.75 * S)} l ${s(0.8)} ${s(1)} l ${s(-0.75)} ${s(0.8)} l ${s(0.75)} ${s(0.85)} q ${s(-1.1)} ${s(-0.4)} ${s(-0.5)} ${s(0.8)}" fill="none" stroke="${INK}" stroke-width="${s(0.32)}" stroke-linecap="round" stroke-linejoin="round"/>`);
+      }
+    }
+
+    const svg = $('staff');
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    svg.innerHTML = parts.join('');
+    render();
+  }
+
+  function makeTile(marker, extraClass) {
+    const tile = document.createElement('div');
+    tile.className = 'tile' + (extraClass ? ' ' + extraClass : '');
+    tile.textContent = marker;
+    return tile;
+  }
+
+  function renderBank() {
+    const bank = $('bank');
+    bank.innerHTML = '';
+    for (const m of MARKERS) {
+      const tile = makeTile(m, m === selectedMarker ? 'selected' : '');
+      tile.addEventListener('pointerdown', (e) => startDrag(e, m, null, tile));
+      bank.appendChild(tile);
+    }
+  }
+
+  function render() {
+    renderBank();
+    const layer = $('slots');
+    layer.innerHTML = '';
+    if (!geo) return;
+    const answers = revealed ? answerKey() : null;
+
+    for (let i = 0; i < SLOTS; i++) {
+      const slot = document.createElement('div');
+      slot.className = 'slot' + (marks && marks[i] === 'missing' ? ' missing' : '');
+      slot.dataset.slot = i;
+      Object.assign(slot.style, {
+        left: `${geo.x0 + (i + 0.5) * geo.slotW - geo.slotSize / 2}px`,
+        top: `${geo.slotTop}px`,
+        width: `${geo.slotSize}px`,
+        height: `${geo.slotSize}px`
+      });
+      const marker = answers ? answers[i] : placed[i];
+      if (marker) {
+        const state = revealed ? 'revealed' : (marks && marks[i]) || '';
+        const tile = makeTile(marker, state);
+        tile.style.fontSize = `${geo.slotSize * 0.62}px`;
+        tile.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          if (!revealed) startDrag(e, marker, i, tile);
+        });
+        slot.appendChild(tile);
+      }
+      slot.addEventListener('pointerdown', () => {
+        if (selectedMarker && !revealed) setSlot(i, selectedMarker);
+      });
+      layer.appendChild(slot);
+    }
+  }
+
+  function setSlot(i, marker) {
+    resetMarks();
+    placed[i] = marker;
+    render();
+  }
+
+  // ── Drag and drop (pointer events cover mouse, touch and pen) ────────────
+  /** The answer box under the pointer. Dropping anywhere in a note's column counts. */
+  function slotAt(clientX, clientY) {
+    if (!geo) return null;
+    const r = $('board').getBoundingClientRect();
+    const x = clientX - r.left, y = clientY - r.top;
+    if (y < 0 || y > r.height || x < geo.x0 || x >= geo.x1) return null;
+    return Math.min(SLOTS - 1, Math.floor((x - geo.x0) / geo.slotW));
+  }
+
+  function highlightSlots() {
+    const over = new Set([...drags.values()].filter(d => d.moved).map(d => d.over));
+    document.querySelectorAll('.slot').forEach(s => s.classList.toggle('over', over.has(Number(s.dataset.slot))));
+  }
+
+  function startDrag(e, marker, fromSlot, source) {
+    if (e.button > 0) return;
+    e.preventDefault();
+    drags.set(e.pointerId, { marker, fromSlot, source, x: e.clientX, y: e.clientY, moved: false, ghost: null, over: null });
+  }
+
+  window.addEventListener('pointermove', (e) => {
+    const d = drags.get(e.pointerId);
+    if (!d) return;
+    if (!d.moved) {
+      if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 8) return;   // still a tap
+      d.moved = true;
+      const size = geo ? geo.slotSize : 80;
+      d.ghost = makeTile(d.marker, 'ghost');
+      Object.assign(d.ghost.style, { width: `${size}px`, height: `${size}px`, fontSize: `${size * 0.62}px` });
+      document.body.appendChild(d.ghost);
+      if (revealed) { resetMarks(); render(); }
+      if (d.fromSlot !== null) {
+        d.source = document.querySelector(`.slot[data-slot="${d.fromSlot}"] .tile`);
+        if (d.source) d.source.classList.add('lifted');
+      }
+    }
+    d.ghost.style.left = `${e.clientX}px`;
+    d.ghost.style.top = `${e.clientY}px`;
+    d.over = slotAt(e.clientX, e.clientY);
+    highlightSlots();
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    const d = drags.get(e.pointerId);
+    if (!d) return;
+    drags.delete(e.pointerId);
+
+    if (!d.moved) {
+      if (d.fromSlot === null) {
+        // Tap a bank tile to pick it up (tap again to put it down)
+        selectedMarker = selectedMarker === d.marker ? null : d.marker;
+        render();
+      } else {
+        // Tap a placed tile: swap in the picked-up marker, or remove the tile
+        setSlot(d.fromSlot, selectedMarker && selectedMarker !== d.marker ? selectedMarker : '');
+      }
+      return;
+    }
+
+    d.ghost.remove();
+    const target = slotAt(e.clientX, e.clientY);
+    resetMarks();
+    if (d.fromSlot === null) {
+      selectedMarker = null;
+      if (target !== null) placed[target] = d.marker;
+    } else if (target === null) {
+      placed[d.fromSlot] = '';                    // dragged off the board: remove
+    } else if (target !== d.fromSlot) {
+      placed[d.fromSlot] = placed[target];        // swap
+      placed[target] = d.marker;
+    }
+    render();
+  });
+
+  window.addEventListener('pointercancel', (e) => {
+    const d = drags.get(e.pointerId);
+    if (!d) return;
+    if (d.ghost) d.ghost.remove();
+    drags.delete(e.pointerId);
+    render();
+  });
+
+  function cancelDrags() {
+    for (const d of drags.values()) if (d.ghost) d.ghost.remove();
+    drags.clear();
+  }
+
+  // ── Buttons ──────────────────────────────────────────────────────────────
+  function setFeedback(message, color) {
+    $('feedback').textContent = message;
+    $('feedback').style.color = color || '#2c3e50';
+  }
+
+  function check() {
+    cancelDrags();
+    resetMarks();
+    selectedMarker = null;
+    if (placed.every(p => !p)) {
+      render();
+      setFeedback('Drag some counts under the music first!', '#e67e22');
+      return;
+    }
+    const key = answerKey();
+    marks = key.map((want, i) => {
+      if (placed[i]) return placed[i] === want ? 'correct' : 'wrong';
+      return want ? 'missing' : '';
+    });
+    const allCorrect = placed.every((p, i) => p === key[i]);
+    render();
+
+    if (!solved) tries++;
+    if (allCorrect) {
+      setFeedback('\u{1F389} Great counting!', '#1e9e55');
+      if (!solved) {
+        solved = true;
+        lastResponse = `${rhythmKey(rhythm)} | correct | tries: ${tries}${answerWasShown ? ' | answer was shown' : ''}`;
+        window.parent.postMessage({ type: 'taskmodule:response', value: lastResponse, isComplete: true }, '*');
+      }
+    } else if (marks.includes('wrong')) {
+      setFeedback('Not quite. Fix the red ones!', '#c0392b');
+    } else {
+      setFeedback('Almost! Fill in the orange boxes.', '#e67e22');
+    }
+  }
+
+  function toggleAnswer() {
+    cancelDrags();
+    const show = !revealed;
+    resetMarks();
+    selectedMarker = null;
+    revealed = show;
+    if (show) answerWasShown = true;
+    $('answer-btn').classList.toggle('active', show);
+    render();
+  }
+
+  $('new-btn').addEventListener('click', newRhythm);
+  $('check-btn').addEventListener('click', check);
+  $('answer-btn').addEventListener('click', toggleAnswer);
+  $('clear-btn').addEventListener('click', clearAnswers);
+
+  // Redraw whenever the board changes size (first layout, fullscreen, window resize)
+  new ResizeObserver(() => { cancelDrags(); drawStaff(); }).observe($('board'));
+
+  // ── TaskModule interface ─────────────────────────────────────────────────
+  window.TaskModule = {
+    init() { newRhythm(); },
+    getResponse() { return lastResponse; },
+    isComplete() { return solved; },
+    reset() { cancelDrags(); }
+  };
+
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'taskmodule:init') {
+      window.TaskModule.init(e.data.context || {});
+    }
+  });
+
+  newRhythm();
+</script>
+</body>
+</html>
