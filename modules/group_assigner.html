@@ -132,9 +132,11 @@
     }
     .group-name {
       flex: 1;
+      min-width: 0;
+      width: 100%;
       font-size: 20px;
       font-weight: bold;
-      border: 2px solid transparent;
+      border: 2px dashed #d0d4ee;
       border-radius: 8px;
       padding: 3px 6px;
       outline: none;
@@ -143,9 +145,11 @@
       color: #3949ab;
     }
     .group-name:focus {
+      border-style: solid;
       border-color: currentColor;
       background: #f8f9ff;
     }
+    .group-rename,
     .group-delete {
       background: none;
       border: none;
@@ -156,6 +160,8 @@
       padding: 0 4px;
       flex-shrink: 0;
     }
+    .group-rename { color: #9fa8da; }
+    .group-rename:hover { color: #3949ab; }
     .group-delete:hover { color: #e53935; }
 
     .group-chips {
@@ -277,7 +283,6 @@
   let students = [];
   let groups   = [];
   let className = '';
-  let savedFileHandle = null;
 
   // ── Drag state ───────────────────────────────────────────────────────────
   let dragSid      = null;
@@ -295,6 +300,12 @@
     return groups.find(g => g.students.includes(sid)) || null;
   }
   function storageKey() { return `groupAssign__${className}`; }
+  function remember() { localStorage.setItem(storageKey(), JSON.stringify({ groups })); }
+  // Keep only students who are on the current roster
+  function knownOnly(ids) {
+    const roster = new Set(students.map(s => s.student_id));
+    return [...new Set((ids || []).map(String))].filter(id => roster.has(id));
+  }
 
   // ── Render ───────────────────────────────────────────────────────────────
   function render() {
@@ -417,7 +428,21 @@
     inp.type = 'text';
     inp.className = 'group-name';
     inp.value = group.name;
+    inp.title = 'Group name (click to rename)';
+    inp.maxLength = 40;
     inp.addEventListener('input', e => { group.name = e.target.value; });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+    inp.addEventListener('blur', () => {
+      group.name = inp.value.trim() || `Group ${gi + 1}`;
+      inp.value = group.name;
+      remember();
+    });
+
+    const ren = document.createElement('button');
+    ren.className = 'group-rename';
+    ren.textContent = '✎';
+    ren.title = 'Rename group';
+    ren.addEventListener('click', () => { inp.focus(); inp.select(); });
 
     const del = document.createElement('button');
     del.className = 'group-delete';
@@ -426,6 +451,7 @@
     del.addEventListener('click', () => deleteGroup(group.id));
 
     hdr.appendChild(inp);
+    hdr.appendChild(ren);
     hdr.appendChild(del);
 
     const chips = document.createElement('div');
@@ -482,13 +508,17 @@
   }
 
   // ── CSV helpers ──────────────────────────────────────────────────────────
+  // One row per student, plus one blank-student row for each empty group.
   function buildCSV() {
-    const lines = ['class,student_id,student_name,group'];
-    students.forEach(s => {
-      const g = groupForStudent(s.student_id);
-      lines.push([escapeCsv(className), escapeCsv(s.student_id),
-                  escapeCsv(s.name), g ? escapeCsv(g.name) : ''].join(','));
+    const lines = ['class,student_id,student_name,group,group_number'];
+    const row = (...vals) => lines.push(vals.map(escapeCsv).join(','));
+    groups.forEach((g, gi) => {
+      const members = students.filter(s => g.students.includes(s.student_id));
+      if (members.length === 0) row(className, '', '', g.name, gi + 1);
+      members.forEach(s => row(className, s.student_id, s.name, g.name, gi + 1));
     });
+    students.filter(s => !groupForStudent(s.student_id))
+      .forEach(s => row(className, s.student_id, s.name, '', ''));
     return lines.join('\n');
   }
 
@@ -498,24 +528,28 @@
       ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
 
+  // Returns true if groups for this class were found and applied
   function applyCSV(text) {
-    const lines = text.trim().split(/\r?\n/);
-    const groupMap = {};
+    const lines = text.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+    const found = new Map();   // keyed by group number (older files: group name)
     for (let i = 1; i < lines.length; i++) {
-      const cols = parseCSVLine(lines[i]);
-      if (!cols.length) continue;
-      const [cls, sid, , grp] = cols;
-      if (cls !== className) continue;
-      const gname = (grp || '').trim();
-      if (gname) {
-        if (!groupMap[gname]) groupMap[gname] = [];
-        groupMap[gname].push(sid.trim());
-      }
+      const [cls, sid = '', name = '', grp = '', num = ''] = parseCSVLine(lines[i]);
+      const gname = grp.trim();
+      if (cls !== className || !gname) continue;
+      const key = num.trim() || gname;
+      if (!found.has(key)) found.set(key, { name: gname, order: Number(num) || 0, students: [] });
+      // Match by ID, falling back to name
+      const s = students.find(st => st.student_id === sid.trim())
+             || students.find(st => st.name === name);
+      if (s) found.get(key).students.push(s.student_id);
     }
-    const entries = Object.entries(groupMap);
-    if (entries.length === 0) { showToast('No data for this class in file'); return; }
-    groups = entries.map(([name, studs], i) => ({ id: 'g' + i, name, students: studs }));
+    if (found.size === 0) return false;
+    groups = [...found.values()]
+      .sort((a, b) => a.order - b.order)
+      .map((g, i) => ({ id: 'g' + i, name: g.name, students: knownOnly(g.students) }));
     render();
+    remember();
+    return true;
   }
 
   function parseCSVLine(line) {
@@ -533,27 +567,32 @@
   }
 
   // ── Save ─────────────────────────────────────────────────────────────────
+  function fileName() {
+    return `groups_${className.replace(/[^a-z0-9]+/gi, '_')}.csv`;
+  }
+
   async function saveAssignments() {
     const csv = buildCSV();
-    localStorage.setItem(storageKey(), JSON.stringify({ groups }));
+    remember();
 
     if (window.showSaveFilePicker) {
       try {
-        if (!savedFileHandle) {
-          savedFileHandle = await window.showSaveFilePicker({
-            suggestedName: 'student_assignment.csv',
-            types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }]
-          });
-        }
-        const writable = await savedFileHandle.createWritable();
+        const handle = await window.showSaveFilePicker({
+          suggestedName: fileName(),
+          types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }]
+        });
+        const writable = await handle.createWritable();
         await writable.write(csv);
         await writable.close();
-        showToast('Saved!');
+        showToast(`Saved to ${handle.name}`);
         reportResponse();
         return;
       } catch (err) {
-        if (err.name === 'AbortError') return;
-        savedFileHandle = null;
+        if (err.name === 'AbortError') {
+          showToast('No file saved (kept in this browser)', '#fb8c00');
+          return;
+        }
+        console.error('Save picker failed, downloading instead:', err);
       }
     }
 
@@ -563,52 +602,41 @@
   }
 
   function downloadCSV(csv) {
-    const safe = className.replace(/[^a-z0-9]/gi, '_');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
-    a.href = url; a.download = `student_assignment_${safe}.csv`;
+    a.href = url; a.download = fileName();
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   // ── Load ─────────────────────────────────────────────────────────────────
+  async function loadFromFile(file) {
+    if (applyCSV(await file.text())) showToast(`Loaded ${file.name}`);
+    else showToast('No groups for this class in that file', '#e53935');
+  }
+
   async function loadAssignments() {
     if (window.showOpenFilePicker) {
       try {
         const [handle] = await window.showOpenFilePicker({
           types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }]
         });
-        savedFileHandle = handle;
-        const file = await handle.getFile();
-        applyCSV(await file.text());
-        showToast('Loaded!');
+        await loadFromFile(await handle.getFile());
         return;
       } catch (err) {
         if (err.name === 'AbortError') return;
+        console.error('Open picker failed, using file input:', err);
       }
-    }
-
-    const stored = localStorage.getItem(storageKey());
-    if (stored) {
-      try {
-        const data = JSON.parse(stored);
-        if (data.groups) {
-          groups = data.groups.map(g => ({ ...g, students: g.students || [] }));
-          render();
-          showToast('Loaded from memory!');
-          return;
-        }
-      } catch (e) { /* ignore */ }
     }
 
     const input = document.createElement('input');
     input.type = 'file'; input.accept = '.csv';
-    input.onchange = async e => {
+    input.onchange = e => {
       const file = e.target.files[0];
-      if (!file) return;
-      applyCSV(await file.text());
-      showToast('Loaded!');
+      if (file) loadFromFile(file);
     };
     input.click();
   }
@@ -651,11 +679,10 @@
   // ── TaskModule interface ───────────────────────────────────────────────────
   window.TaskModule = {
     init(context) {
-      // Normalise all student_ids to strings to avoid number/string mismatch
-      students  = (context.classStudents || []).map(s => ({ ...s, student_id: String(s.student_id) }));
+      // The app sends the roster with `id`; normalise to a string `student_id`
+      students  = (context.classStudents || []).map(s => ({ ...s, student_id: String(s.student_id ?? s.id) }));
       className = context.class || 'Unknown Class';
       document.getElementById('class-label').textContent = `${className} — ${students.length} students loaded`;
-      if (students.length > 0) showToast(JSON.stringify(students[0]).slice(0, 120));
 
       seedGroups();
 
@@ -664,7 +691,7 @@
         try {
           const data = JSON.parse(stored);
           if (Array.isArray(data.groups) && data.groups.length > 0)
-            groups = data.groups.map(g => ({ id: g.id, name: g.name, students: g.students || [] }));
+            groups = data.groups.map(g => ({ id: g.id, name: g.name, students: knownOnly(g.students) }));
         } catch(e) { /* ignore */ }
       }
 

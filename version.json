@@ -1,5 +1,5 @@
 {
-  "version": "3.91.1",
-  "lastUpdated": "2026-12-01",
-  "description": "New module: Rhythm Counting Practice (drag beat numbers and + under a one-measure rhythm)"
+  "version": "3.92.1",
+  "lastUpdated": "2026-12-02",
+  "description": "Group Assigner: fix drag making all names vanish, easier group renaming, reliable save/load"
 }
