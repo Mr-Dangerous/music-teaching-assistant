@@ -53,6 +53,8 @@
   .btn-check  { background: linear-gradient(135deg,#11998e,#38ef7d); color: #063b2c; }
   .btn-answer { background: linear-gradient(135deg,#4e54c8,#8f94fb); }
   .btn-clear  { background: linear-gradient(135deg,#ff5f6d,#ffc371); color: #333; }
+  .btn-filter { background: linear-gradient(135deg,#8e2de2,#c471ed); }
+  .btn-play   { background: linear-gradient(135deg,#0093e9,#80d0c7); color: #06304a; }
 
   .main {
     flex: 1;
@@ -86,6 +88,10 @@
     border-radius: 18%;
   }
   .slot.over { background: #e8eaf6; border-color: #3949ab; border-style: solid; }
+  .slot.playing  { background: #ffe0b2; border-color: #fb8c00; border-style: solid; transform: scale(1.12); }
+  .slot.counting { background: #e1f5fe; border-color: #0288d1; border-style: solid; transform: scale(1.12); }
+  .hl { fill: rgba(255,152,0,0.32); visibility: hidden; }
+  .hl.on { visibility: visible; }
   .slot.missing { border-color: #f57c00; background: #fff3e0; animation: pulse 0.8s ease-in-out 3; }
   @keyframes pulse { 50% { transform: scale(1.08); } }
 
@@ -121,6 +127,47 @@
 
   .feedback { font-size: clamp(16px, 3.8vmin, 80px); font-weight: 800; min-width: 0; }
 
+  .filter-summary { font-size: clamp(11px, 1.9vmin, 40px); font-weight: 600; color: #8e2de2; margin-left: 1.5vmin; }
+
+  /* Filter panel */
+  .overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.45);
+    align-items: center;
+    justify-content: center;
+    z-index: 500;
+  }
+  .overlay.show { display: flex; }
+  .panel {
+    background: #fff;
+    border-radius: 18px;
+    padding: 3vmin 3.5vmin;
+    max-width: 90%;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+  .panel h2 { color: #2c3e50; font-size: clamp(18px, 3.4vmin, 70px); margin-bottom: 0.6vmin; }
+  .panel .hint { color: #666; font-size: clamp(12px, 2.2vmin, 46px); margin-bottom: 2vmin; }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 2vmin;
+    padding: 1.6vmin 2vmin;
+    margin-bottom: 1.2vmin;
+    background: #f5f6ff;
+    border-radius: 12px;
+    font-size: clamp(15px, 3vmin, 62px);
+    font-weight: 600;
+    color: #333;
+    cursor: pointer;
+  }
+  .choice input { width: 3.4vmin; height: 3.4vmin; min-width: 20px; min-height: 20px; cursor: pointer; }
+  .panel-warning { min-height: 3vmin; color: #c0392b; font-weight: bold; font-size: clamp(12px, 2.2vmin, 46px); margin-bottom: 1vmin; }
+  .panel-actions { text-align: right; }
+  .btn-done { background: linear-gradient(135deg,#11998e,#38ef7d); color: #063b2c; }
+
   .tile.ghost {
     position: fixed;
     pointer-events: none;
@@ -136,6 +183,8 @@
 <div class="app">
   <div class="controls">
     <button class="btn btn-new" id="new-btn">&#128260; New Rhythm</button>
+    <button class="btn btn-play" id="play-btn">&#9654; Play Rhythm</button>
+    <button class="btn btn-filter" id="filter-btn">&#9881; Filter</button>
     <button class="btn btn-check" id="check-btn">&#9989; Check</button>
     <button class="btn btn-answer" id="answer-btn">&#128064; Show Answer</button>
     <button class="btn btn-clear" id="clear-btn">&#129529; Clear</button>
@@ -143,7 +192,7 @@
 
   <div class="main">
     <div class="header">
-      <div class="title">Count the Rhythm</div>
+      <div class="title">Count the Rhythm<span class="filter-summary" id="filter-summary"></span></div>
       <div class="directions">Drag a number to each beat. Use <b>+</b> for the second note of an eighth note pair.</div>
     </div>
 
@@ -156,6 +205,19 @@
       <div class="bank" id="bank"></div>
       <div class="feedback" id="feedback"></div>
     </div>
+  </div>
+</div>
+
+<div class="overlay" id="filter-overlay">
+  <div class="panel">
+    <h2>Which notes can appear?</h2>
+    <div class="hint">New rhythms will only use the kinds checked here.</div>
+    <label class="choice"><input type="checkbox" data-type="quarter"> Quarter notes</label>
+    <label class="choice"><input type="checkbox" data-type="eighths"> Eighth note pairs</label>
+    <label class="choice"><input type="checkbox" data-type="half"> Half notes</label>
+    <label class="choice"><input type="checkbox" data-type="rest"> Quarter rests</label>
+    <div class="panel-warning" id="panel-warning"></div>
+    <div class="panel-actions"><button class="btn btn-done" id="filter-done-btn">Done</button></div>
   </div>
 </div>
 
@@ -174,6 +236,28 @@
   const MARKERS = ['1', '2', '3', '4', '+'];
   const INK = '#1d1d35';
 
+  // ── Filter settings: which kinds of notes the generator may use ──────────
+  const LS_KEY = 'rhythmCountingPracticeSettings';
+  const MODULE_FILE = 'rhythm_counting_practice.html';
+  const TYPE_LABELS = { quarter: 'quarter notes', eighths: 'eighth pairs', half: 'half notes', rest: 'quarter rests' };
+  const SOUNDING = ['quarter', 'eighths', 'half'];   // a measure of only rests would have nothing to count
+
+  const defaultSettings = () => ({ allowed: { quarter: true, eighths: true, half: true, rest: true } });
+
+  /** Accepts whatever was saved and returns usable settings (or null if it can't be used) */
+  function cleanSettings(s) {
+    if (!s || !s.allowed) return null;
+    const out = defaultSettings();
+    for (const type of Object.keys(out.allowed)) if (type in s.allowed) out.allowed[type] = !!s.allowed[type];
+    return SOUNDING.some(t => out.allowed[t]) ? out : null;
+  }
+
+  function loadLocalSettings() {
+    try { return cleanSettings(JSON.parse(localStorage.getItem(LS_KEY))); } catch (e) { return null; }
+  }
+
+  let settings = loadLocalSettings() || defaultSettings();
+
   // ── State ────────────────────────────────────────────────────────────────
   let rhythm = [];                         // [{ type, start }]
   let placed = Array(SLOTS).fill('');      // what the student put in each slot
@@ -186,6 +270,7 @@
   let selectedMarker = null;               // tap-a-tile, then tap-a-box
   let geo = null;                          // board geometry from the last draw
   const drags = new Map();                 // pointerId -> drag info
+  let hl = { slot: null, ev: null, mode: '' };   // what playback is lighting up right now
 
   const $ = (id) => document.getElementById(id);
 
@@ -194,10 +279,14 @@
     const out = [];
     let t = 0, rests = 0;
     while (t < SLOTS) {
-      const options = Object.entries(VALUES).filter(([type, v]) =>
+      let options = Object.entries(VALUES).filter(([type, v]) =>
+        settings.allowed[type] &&
         t + v.length <= SLOTS &&
-        (!v.startsOn || v.startsOn.includes(t)) &&
-        (type !== 'rest' || rests < MAX_RESTS));
+        (!v.startsOn || v.startsOn.includes(t)));
+      // Keep rests to a couple per measure, unless a rest is the only thing that fits
+      const capped = options.filter(([type]) => type !== 'rest' || rests < MAX_RESTS);
+      if (capped.length) options = capped;
+      if (!options.length) options = [['rest', VALUES.rest]];
       let r = Math.random() * options.reduce((sum, [, v]) => sum + v.weight, 0);
       const [type, v] = options.find(([, o]) => (r -= o.weight) < 0) || options[options.length - 1];
       out.push({ type, start: t });
@@ -222,8 +311,15 @@
   }
 
   function newRhythm() {
+    stopPlayback();
     const previous = rhythmKey(rhythm);
-    do { rhythm = randomMeasure(); } while (rhythmKey(rhythm) === previous);
+    // Try for something new and with at least one sounding note. The attempt limit matters
+    // when the filter allows only one possible measure (e.g. just half notes).
+    let attempt = 0;
+    do {
+      rhythm = randomMeasure();
+      attempt++;
+    } while (attempt < 60 && (rhythmKey(rhythm) === previous || rhythm.every(e => e.type === 'rest')));
     tries = 0;
     answerWasShown = false;
     solved = false;
@@ -297,6 +393,12 @@
       return sx;
     };
 
+    // Playback highlights, drawn first so they sit behind the notes. One per note or rest, as wide as it lasts.
+    rhythm.forEach((e, i) => {
+      const left = x0 + e.start * slotW;
+      parts.push(`<rect class="hl" data-ev="${i}" x="${fmt(left + 0.05 * slotW)}" y="${fmt(y - 4.2 * S)}" width="${fmt(VALUES[e.type].length * slotW - 0.1 * slotW)}" height="${fmt(6.6 * S)}" rx="${fmt(0.8 * S)}"/>`);
+    });
+
     for (const e of rhythm) {
       if (e.type === 'quarter') note(e.start, false);
       else if (e.type === 'half') note(e.start, true);
@@ -316,6 +418,17 @@
     svg.setAttribute('height', h);
     svg.innerHTML = parts.join('');
     render();
+    applyHighlight();
+  }
+
+  /** Light up the current note and answer box (called often during playback, so it only touches classes) */
+  function applyHighlight() {
+    document.querySelectorAll('.hl').forEach(r => r.classList.toggle('on', Number(r.dataset.ev) === hl.ev));
+    document.querySelectorAll('.slot').forEach(s => {
+      const on = Number(s.dataset.slot) === hl.slot;
+      s.classList.toggle('playing', on && hl.mode === 'playing');
+      s.classList.toggle('counting', on && hl.mode === 'counting');
+    });
   }
 
   function makeTile(marker, extraClass) {
@@ -344,7 +457,7 @@
 
     for (let i = 0; i < SLOTS; i++) {
       const slot = document.createElement('div');
-      slot.className = 'slot' + (marks && marks[i] === 'missing' ? ' missing' : '');
+      slot.className = 'slot' + (marks && marks[i] === 'missing' ? ' missing' : '') + (hl.slot === i ? ' ' + hl.mode : '');
       slot.dataset.slot = i;
       Object.assign(slot.style, {
         left: `${geo.x0 + (i + 0.5) * geo.slotW - geo.slotSize / 2}px`,
@@ -513,6 +626,143 @@
     render();
   }
 
+  // ── Playback: four count-in clicks, then the rhythm ──────────────────────
+  const BPM = 80;                 // steady and slow enough for beginners
+  let audioCtx = null;
+  let master = null;              // everything plays through this so Stop can cut it instantly
+  let playing = false;
+  let playTimer = null;
+  let playFrame = null;           // animation-frame handle for the highlight loop
+  let playT0 = 0;                 // audio-clock time of the first click
+
+  /** Runs every frame during playback: work out what is sounding now and light it up */
+  function updateHighlight() {
+    if (!playing) return;
+    const beat = 60 / BPM;
+    const elapsed = audioCtx.currentTime - playT0;
+    let next = { slot: null, ev: null, mode: '' };
+    if (elapsed >= 0 && elapsed < 4 * beat) {
+      next = { slot: Math.floor(elapsed / beat) * 2, ev: null, mode: 'counting' };     // beat boxes 1, 2, 3, 4 during the clicks
+    } else if (elapsed >= 4 * beat) {
+      const pos = Math.min(SLOTS - 1, Math.floor((elapsed - 4 * beat) / (beat / 2)));
+      const ev = rhythm.findIndex(e => pos >= e.start && pos < e.start + VALUES[e.type].length);
+      next = { slot: pos, ev, mode: 'playing' };
+    }
+    if (next.slot !== hl.slot || next.ev !== hl.ev || next.mode !== hl.mode) {
+      hl = next;
+      applyHighlight();
+    }
+    playFrame = requestAnimationFrame(updateHighlight);
+  }
+
+  function tone(time, freq, dur, vol, wave) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = wave;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(vol, time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + dur);   // quick fade, so longer notes ring longer
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(time);
+    osc.stop(time + dur + 0.05);
+  }
+
+  function setPlayButton(isPlaying) {
+    $('play-btn').innerHTML = isPlaying ? '&#9209; Stop' : '&#9654; Play Rhythm';
+    $('play-btn').classList.toggle('active', isPlaying);
+  }
+
+  function stopPlayback() {
+    clearTimeout(playTimer);
+    cancelAnimationFrame(playFrame);
+    if (master) { master.disconnect(); master = null; }
+    playing = false;
+    setPlayButton(false);
+    hl = { slot: null, ev: null, mode: '' };
+    applyHighlight();
+  }
+
+  function playRhythm() {
+    if (playing) { stopPlayback(); return; }
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume();                                   // browsers start audio paused until a tap
+    master = audioCtx.createGain();
+    master.connect(audioCtx.destination);
+
+    const beat = 60 / BPM;
+    const t0 = audioCtx.currentTime + 0.15;
+    for (let i = 0; i < 4; i++) tone(t0 + i * beat, i === 0 ? 1600 : 1200, 0.05, 0.3, 'square');   // count-in clicks
+
+    const start = t0 + 4 * beat;
+    for (const e of rhythm) {
+      const dur = e.type === 'half' ? beat * 1.9 : e.type === 'eighths' ? beat * 0.45 : beat * 0.9;
+      for (const o of VALUES[e.type].onsets) {           // rests have no onsets, so they stay silent
+        tone(start + (e.start + o) * beat / 2, 330, dur, 0.6, 'triangle');
+      }
+    }
+
+    playing = true;
+    playT0 = t0;
+    setPlayButton(true);
+    playFrame = requestAnimationFrame(updateHighlight);
+    playTimer = setTimeout(stopPlayback, (start + 4 * beat - audioCtx.currentTime) * 1000 + 150);
+  }
+
+  $('play-btn').addEventListener('click', playRhythm);
+
+  // ── Filter panel ─────────────────────────────────────────────────────────
+  let settingsChanged = false;
+
+  function updateFilterSummary() {
+    const names = Object.keys(TYPE_LABELS).filter(t => settings.allowed[t]).map(t => TYPE_LABELS[t]);
+    $('filter-summary').textContent = names.length === Object.keys(TYPE_LABELS).length
+      ? '' : 'Using: ' + names.join(', ');
+  }
+
+  function syncCheckboxes() {
+    document.querySelectorAll('#filter-overlay input[data-type]').forEach(cb => {
+      cb.checked = !!settings.allowed[cb.dataset.type];
+    });
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+    window.parent.postMessage({ type: 'taskmodule:settings', modulePath: MODULE_FILE, settings }, '*');
+  }
+
+  document.querySelectorAll('#filter-overlay input[data-type]').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const next = { allowed: { ...settings.allowed, [cb.dataset.type]: cb.checked } };
+      if (!SOUNDING.some(t => next.allowed[t])) {
+        cb.checked = true;                       // put it back: need at least one kind of note
+        $('panel-warning').textContent = 'Keep at least one kind of note checked.';
+        return;
+      }
+      $('panel-warning').textContent = '';
+      settings = next;
+      settingsChanged = true;
+      updateFilterSummary();
+      saveSettings();
+    });
+  });
+
+  $('filter-btn').addEventListener('click', () => {
+    cancelDrags();
+    stopPlayback();
+    settingsChanged = false;
+    $('panel-warning').textContent = '';
+    syncCheckboxes();
+    $('filter-overlay').classList.add('show');
+  });
+
+  $('filter-done-btn').addEventListener('click', () => {
+    $('filter-overlay').classList.remove('show');
+    if (settingsChanged) newRhythm();            // the old rhythm may use a kind that is now switched off
+  });
+
+  updateFilterSummary();
+
   $('new-btn').addEventListener('click', newRhythm);
   $('check-btn').addEventListener('click', check);
   $('answer-btn').addEventListener('click', toggleAnswer);
@@ -523,15 +773,23 @@
 
   // ── TaskModule interface ─────────────────────────────────────────────────
   window.TaskModule = {
-    init() { newRhythm(); },
+    init(context, savedSettings) {
+      // The app hands back the filter it last heard from this module (one teacher choice for every student)
+      const fromApp = cleanSettings(savedSettings || (context && context.savedSettings));
+      if (fromApp) {
+        settings = fromApp;
+        updateFilterSummary();
+      }
+      newRhythm();
+    },
     getResponse() { return lastResponse; },
     isComplete() { return solved; },
-    reset() { cancelDrags(); }
+    reset() { cancelDrags(); stopPlayback(); }
   };
 
   window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'taskmodule:init') {
-      window.TaskModule.init(e.data.context || {});
+      window.TaskModule.init(e.data.context || {}, e.data.savedSettings);
     }
   });
 
