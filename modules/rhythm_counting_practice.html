@@ -298,11 +298,12 @@
 
   const rhythmKey = (m) => m.map(e => e.type).join(' ');
 
-  /** Every beat gets its number (even held or resting beats); "+" only where a second eighth note sounds. */
+  /** Every beat gets its number (even a held half-note beat), except rests, which are not counted. "+" only where a second eighth note sounds. */
   function answerKey() {
     const key = Array(SLOTS).fill('');
     for (let i = 0; i < SLOTS; i += 2) key[i] = String(i / 2 + 1);
     for (const e of rhythm) {
+      if (e.type === 'rest') key[e.start] = '';
       for (const o of VALUES[e.type].onsets) {
         if ((e.start + o) % 2 === 1) key[e.start + o] = '+';
       }
